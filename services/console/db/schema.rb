@@ -461,6 +461,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_08_10_120000) do
     t.boolean "default_sandbox_api_server_enabled", default: true, null: false
     t.boolean "default_sandbox_observability_enabled", default: true, null: false
     t.string "default_sandbox_repo_cache", default: "all", null: false
+    t.jsonb "egress_allowlist_base_rules", default: [], null: false
+    t.string "egress_allowlist_mode", default: "off", null: false
     t.boolean "singleton", default: true, null: false
     t.datetime "updated_at", null: false
     t.index ["singleton"], name: "index_system_settings_on_singleton", unique: true

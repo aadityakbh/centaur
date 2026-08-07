@@ -20,24 +20,28 @@ class PrincipalSyncConfigSnapshot < ApplicationRecord
 
   def self.payload_for(principal)
     served = served_credentials_for(principal)
+    generated = generated_proxy_secrets_for(principal)
     postgres, templates = sync_postgres_entries_with_templates_for(principal)
+    config = {
+      "secrets" => proxy_secrets_for(served) + generated,
+      "transforms" => proxy_transforms_for(served),
+      "postgres" => postgres
+    }
     {
-      "config" => {
-        "secrets" => proxy_secrets_for(served) + generated_proxy_secrets_for(principal),
-        "transforms" => proxy_transforms_for(served),
-        "postgres" => postgres
-      },
+      "config" => with_egress_rules_for(principal, config, generated: generated),
       "postgres_setting_templates" => templates
     }
   end
 
   def self.config_for(principal)
     served = served_credentials_for(principal)
-    {
-      "secrets" => proxy_secrets_for(served) + generated_proxy_secrets_for(principal),
+    generated = generated_proxy_secrets_for(principal)
+    config = {
+      "secrets" => proxy_secrets_for(served) + generated,
       "transforms" => proxy_transforms_for(served),
       "postgres" => sync_postgres_for(principal)
     }
+    with_egress_rules_for(principal, config, generated: generated)
   end
 
   def self.redacted_config_for(principal)
@@ -215,6 +219,12 @@ class PrincipalSyncConfigSnapshot < ApplicationRecord
 
     config.deep_dup.tap do |copy|
       copy["secrets"] = Array(copy["secrets"]) + [ secret ]
+      # Same law as the api-server JWT: a credential console mints for the
+      # sandbox names a host the sandbox must be able to reach, and this one is
+      # minted per *proxy*, so the principal-level derivation cannot see it.
+      # Only when rules are already being served -- adding the key here when the
+      # allowlist is off would switch it on for every proxy at once.
+      copy["rules"] = (Array(copy["rules"]) + Array(secret["rules"])).uniq if copy.key?("rules")
     end
   end
   private_class_method :with_sandbox_entitlements_secret_for_proxy
@@ -337,6 +347,68 @@ class PrincipalSyncConfigSnapshot < ApplicationRecord
     Principal.normalize_hosts(configured + [ from_url ])
   end
   private_class_method :api_server_hosts_for
+
+  # Attaches the sandbox's egress allowlist to a principal's config, or leaves
+  # the config untouched when the allowlist is off.
+  #
+  # Omitted entirely -- never sent empty -- when off, so an existing deployment
+  # upgrades with its egress behavior and its config_hash byte-for-byte
+  # unchanged. `rules: []` would NOT mean "no allowlist": iron-proxy builds an
+  # allowlist transform that matches nothing and 403s every request, including
+  # the one to the model provider.
+  def self.with_egress_rules_for(principal, config, generated:)
+    rules = egress_rules_for(principal, generated: generated)
+    return config unless rules
+
+    config["rules"] = rules
+    config["allowlist_warn"] = true if SystemSetting.current.egress_allowlist_warn?
+    config
+  end
+  private_class_method :with_egress_rules_for
+
+  # The destinations a sandbox may reach at all. Returns nil when the allowlist
+  # is off, which is the signal to omit `rules` from the payload entirely.
+  #
+  # Three sources, because no one of them is sufficient:
+  #
+  #   base      -- the hosts that carry no credential and so appear in no rule:
+  #     the model provider, package registries, the git host. Derivation is
+  #     blind to them, and a sandbox that cannot reach them cannot run.
+  #   derived   -- every host a granted credential is already scoped to. This is
+  #     what makes the allowlist self-maintaining: grant a tool its secret and
+  #     its host is allowed, with no second list to forget to update.
+  #   generated -- the hosts of credentials console mints rather than grants (the
+  #     api-server JWT). They have no Grant row to derive from, and the sandbox
+  #     talks to its own control plane through them, so missing one takes the
+  #     bot DOWN rather than bounding it.
+  #
+  # Note these are *destination* rules. A credential's rules serve double duty:
+  # they scope where that secret may be injected, and (here) they attest that
+  # the host is one we deliberately talk to.
+  #
+  # Derived from *granted* credentials, deliberately not from the served subset.
+  # `served_credentials_for` drops any secret whose source cannot currently be
+  # delivered; deriving from it would mean a vault blip silently rewrites the
+  # egress boundary and 403s a host that is still perfectly well authorized. The
+  # grant is the authorization. Delivery is a separate concern, and a failure in
+  # it should cost the request its credential, never its destination.
+  def self.egress_rules_for(principal, generated: generated_proxy_secrets_for(principal))
+    setting = SystemSetting.current
+    return nil unless setting.egress_allowlist_on?
+
+    granted = principal.granted_static_secrets.to_a +
+      principal.granted_gcp_auth_secrets.to_a +
+      principal.granted_gcp_id_token_secrets.to_a +
+      principal.granted_aws_auth_secrets.to_a +
+      principal.granted_hmac_secrets.to_a +
+      principal.granted_oauth_token_secrets.to_a
+
+    derived = granted.flat_map { |credential| credential.rules.map(&:to_proxy_rule) }
+    minted = generated.flat_map { |secret| Array(secret["rules"]) }
+
+    (setting.egress_allowlist_base_rules + derived + minted).uniq
+  end
+  private_class_method :egress_rules_for
 
   def self.proxy_transforms_for(served)
     transforms = served[:gcp_auth].map(&:to_proxy_transform)
