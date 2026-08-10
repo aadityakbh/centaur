@@ -19,10 +19,147 @@ tls:
   ca_key: "/etc/iron-proxy/ca.key"
 
 transforms:
+  # The egress allowlist: the destinations a sandbox may reach at all, as
+  # opposed to the per-secret `rules` below, which scope where a credential may
+  # be INJECTED. Upstream ships `- "*"` here, deliberately: an open default
+  # lets an installation start using agents immediately and develop a list over
+  # time (docs/pages/security.mdx, "Egress policy"). This is that developed
+  # list for the Blockhouse deployment. Anything unmatched gets a 403.
+  #
+  # Two rules for editing it:
+  #
+  #   - A tool's host belongs here the moment the tool is granted a credential.
+  #     Every entry under "credentialed integrations" is a host that already
+  #     appears in a secret's `rules` below; that section and the secrets block
+  #     must move together or a granted tool 403s with nothing in CI to catch it.
+  #   - Never narrow this to only the credentialed set. A sandbox spends most of
+  #     its egress on hosts that carry no credential at all -- the model
+  #     provider, package registries, the git host -- and a list without them is
+  #     a sandbox that cannot boot.
   - name: allowlist
     config:
       domains:
-        - "*"
+        # ── Model providers and agent harnesses ──────────────────────────────
+        - "api.anthropic.com"
+        - "api.openai.com"
+        - "chatgpt.com"
+        - "api.x.ai"
+        - "generativelanguage.googleapis.com"
+        - "ampcode.com"
+
+        # ── Source control ───────────────────────────────────────────────────
+        # codeload and githubusercontent are where github.com redirects clones,
+        # release assets, and raw files. Allowing only github.com leaves every
+        # `git clone` and `gh release download` failing on the redirect.
+        - "github.com"
+        - "api.github.com"
+        - "codeload.github.com"
+        - "*.githubusercontent.com"
+
+        # ── Package registries and toolchain installs ────────────────────────
+        # A sandbox that cannot resolve dependencies is a sandbox that cannot
+        # run the code it was asked to write.
+        - "pypi.org"
+        - "files.pythonhosted.org"
+        - "registry.npmjs.org"
+        - "crates.io"
+        - "index.crates.io"
+        - "static.crates.io"
+        - "static.rust-lang.org"
+        - "sh.rustup.rs"
+        - "proxy.golang.org"
+        - "sum.golang.org"
+        - "archive.ubuntu.com"
+        - "security.ubuntu.com"
+        - "ports.ubuntu.com"
+        - "apt.llvm.org"
+        - "cli.github.com"
+        - "deb.nodesource.com"
+        - "download.docker.com"
+        - "packages.cloud.google.com"
+        - "dl.k8s.io"
+        - "awscli.amazonaws.com"
+        - "bun.sh"
+        - "foundry.paradigm.xyz"
+
+        # ── Google auth and storage (gcloud, gsuite tools) ───────────────────
+        - "accounts.google.com"
+        - "oauth2.googleapis.com"
+        - "storage.googleapis.com"
+        - "www.googleapis.com"
+        - "analyticsdata.googleapis.com"
+        - "calendar.googleapis.com"
+        - "docs.googleapis.com"
+        - "gmail.googleapis.com"
+        - "sheets.googleapis.com"
+        - "slides.googleapis.com"
+
+        # ── Observability ────────────────────────────────────────────────────
+        - "sentry.io"
+        - "*.sentry.io"
+        - "us.posthog.com"
+        - "logs.*.amazonaws.com"
+        - "monitoring.*.amazonaws.com"
+
+        # ── Credentialed integrations ────────────────────────────────────────
+        # Every host below carries a granted credential. Keep in sync with the
+        # `secrets` rules: a host here with no credential is harmless, a
+        # credential whose host is missing here is a 403 in production.
+        - "slack.com"
+        - "*.slack.com"
+        - "api.linear.app"
+        - "uploads.linear.app"
+        - "api.notion.com"
+        - "api.figma.com"
+        - "api.attio.com"
+        - "api.airtable.com"
+        - "api.ashbyhq.com"
+        - "api.usepylon.com"
+        - "api.telegram.org"
+        - "backend.composio.dev"
+        - "connect.browser-use.com"
+        - "public-api.granola.ai"
+        - "platform.reducto.ai"
+        - "api.parallel.ai"
+        - "search.parallel.ai"
+        - "listen-api.listennotes.com"
+        - "newsapi.org"
+        - "api.crunchbase.com"
+        - "api.harmonic.ai"
+        - "api.similarweb.com"
+        - "api.sensortower.com"
+        - "app.sensortower.com"
+        - "api.standardmetrics.io"
+
+        # ── Market, chain, and research data ─────────────────────────────────
+        - "hist.databento.com"
+        - "eodhd.com"
+        - "api.coinmetrics.io"
+        - "data.messari.io"
+        - "pro-api.coingecko.com"
+        - "api.dune.com"
+        - "api.allium.so"
+        - "mcp.allium.so"
+        - "api.nansen.ai"
+        - "api.arkm.com"
+        - "api.etherscan.io"
+        - "*.g.alchemy.com"
+        - "pro-openapi.debank.com"
+        - "api.llama.fi"
+        - "pro-api.llama.fi"
+        - "bridges.llama.fi"
+        - "stablecoins.llama.fi"
+        - "api.tokenterminal.com"
+        - "api.tokenomist.ai"
+        - "api.tally.xyz"
+        - "hub.snapshot.org"
+        - "api.synoptic.com"
+
+        # ── Public policy and government data ────────────────────────────────
+        - "api.congress.gov"
+        - "api.open.fec.gov"
+        - "api.legistorm.com"
+        - "v3.openstates.org"
   - name: header_allowlist
     config:
       headers:
