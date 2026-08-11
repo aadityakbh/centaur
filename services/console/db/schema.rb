@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_08_10_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_08_10_140200) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -321,6 +321,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_08_10_120000) do
     t.string "name"
     t.string "namespace", default: "default", null: false
     t.boolean "sandbox_api_server_enabled", default: true, null: false
+    t.string "sandbox_egress_mode", default: "off", null: false
     t.boolean "sandbox_observability_enabled", default: true, null: false
     t.string "sandbox_repo_cache", default: "all", null: false
     t.string "slack_channel_id"
@@ -459,10 +460,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_08_10_120000) do
   create_table "system_settings", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.boolean "default_sandbox_api_server_enabled", default: true, null: false
+    t.string "default_sandbox_egress_mode", default: "off", null: false
     t.boolean "default_sandbox_observability_enabled", default: true, null: false
     t.string "default_sandbox_repo_cache", default: "all", null: false
-    t.jsonb "egress_allowlist_base_rules", default: [], null: false
-    t.string "egress_allowlist_mode", default: "off", null: false
+    t.jsonb "sandbox_egress_base_rules", default: [], null: false
     t.boolean "singleton", default: true, null: false
     t.datetime "updated_at", null: false
     t.index ["singleton"], name: "index_system_settings_on_singleton", unique: true

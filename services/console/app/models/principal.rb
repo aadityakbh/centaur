@@ -34,6 +34,16 @@ class Principal < ApplicationRecord
   URL_SAFE_MESSAGE = "must contain only URL-safe characters (A-Z, a-z, 0-9, -, ., _, ~)"
   SANDBOX_REPO_CACHE_LABEL = "centaur.sandbox_repo_cache".freeze
   SANDBOX_REPO_CACHE_VALUES = %w[none public all].freeze
+  # Which destinations this principal's sandbox may reach at all.
+  #
+  # off     -- serve no `rules`; iron-proxy builds no allowlist transform and
+  #            egress is bounded only by NetworkPolicy and the CIDR denylist.
+  # warn    -- serve the rules, but tell the proxy to log what it *would* have
+  #            blocked instead of blocking it. The audit pass before enforcing.
+  #            Modelled here and carried in the payload; it only takes effect
+  #            once iron-proxy threads `allowlist_warn` through proxy sync.
+  # enforce -- serve the rules. Anything unmatched gets a 403.
+  SANDBOX_EGRESS_MODES = %w[off warn enforce].freeze
   UNKNOWN_KIND = "unknown".freeze
   KINDS = %w[
     unknown user console_user workflow slack_channel slack_dm discord_channel linear_issue
@@ -47,6 +57,8 @@ class Principal < ApplicationRecord
   validates :foreign_id, uniqueness: { allow_nil: true },
             format: { with: URL_SAFE_FORMAT, message: URL_SAFE_MESSAGE }, allow_nil: true
   validates :sandbox_repo_cache, inclusion: { in: SANDBOX_REPO_CACHE_VALUES }
+  validates :sandbox_egress_mode, inclusion: { in: SANDBOX_EGRESS_MODES }
+  validate :egress_enforcement_needs_a_base_list
   validates :kind, presence: true,
                    inclusion: { in: KINDS, message: "must be one of #{KINDS.join(", ")}" }
   validates :slack_user_id, format: { with: SLACK_USER_ID_FORMAT, message: "is not a valid Slack user ID" },
@@ -124,6 +136,17 @@ class Principal < ApplicationRecord
     unless supplied_key?(supplied, :sandbox_api_server_enabled)
       self.sandbox_api_server_enabled = defaults[:sandbox_api_server_enabled]
     end
+    unless supplied_key?(supplied, :sandbox_egress_mode)
+      self.sandbox_egress_mode = defaults[:sandbox_egress_mode]
+    end
+  end
+
+  def sandbox_egress_on?
+    sandbox_egress_mode != "off"
+  end
+
+  def sandbox_egress_warn?
+    sandbox_egress_mode == "warn"
   end
 
   def labels_with_sandbox_capabilities
@@ -245,6 +268,20 @@ class Principal < ApplicationRecord
     self[:labels] = labels.to_h.merge(SANDBOX_REPO_CACHE_LABEL => sandbox_repo_cache)
   end
 
+  # A principal holding no credentials derives no rules of its own, so switching
+  # it on against an empty base list serves it `rules: []` -- an allowlist that
+  # matches nothing and 403s every request, including the one to the model
+  # provider. The sandbox is bricked on the proxy's next 5s poll. Refuse the
+  # setting rather than serve a config that cannot work.
+  def egress_enforcement_needs_a_base_list
+    return unless sandbox_egress_on?
+    return if SystemSetting.current.sandbox_egress_base_rules.present?
+
+    errors.add(:sandbox_egress_mode,
+      "cannot be turned on while the egress base list is empty " \
+      "(an empty allowlist denies everything, including the model provider)")
+  end
+
   def validate_identity_label_consistency
     PrincipalIdentityLabels.validate_consistency(self)
   end
@@ -354,7 +391,11 @@ class Principal < ApplicationRecord
 
   def sync_config_fields_changed?
     identity_fields = PrincipalIdentityLabels.columns
-    ([ "name", "labels", "sandbox_api_server_enabled" ] + identity_fields).any? do |field|
+    # Every field here changes the sync payload. `sandbox_repo_cache` is covered
+    # through `labels`; `sandbox_api_server_enabled` and `sandbox_egress_mode`
+    # have no label to ride, and egress decides whether `rules` is present at
+    # all -- the difference between a bounded sandbox and an open one.
+    ([ "name", "labels", "sandbox_api_server_enabled", "sandbox_egress_mode" ] + identity_fields).any? do |field|
       previous_changes.key?(field)
     end
   end

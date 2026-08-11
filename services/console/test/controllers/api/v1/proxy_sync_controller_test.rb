@@ -63,10 +63,8 @@ class ProxySyncControllerTest < ActionDispatch::IntegrationTest
     # The renderer names its keys one by one, so a `rules` the snapshot assembled
     # correctly can still be dropped on the way out -- silently, and in the
     # direction that looks like everything is fine.
-    SystemSetting.current.update!(
-      egress_allowlist_mode: "enforce",
-      egress_allowlist_base_rules: [ { "host" => "api.anthropic.com" } ]
-    )
+    SystemSetting.current.update!(sandbox_egress_base_rules: [ { "host" => "api.anthropic.com" } ])
+    principals(:acme_channel).update!(sandbox_egress_mode: "enforce")
 
     post api_v1_proxy_sync_url, params: {}.to_json, headers: auth_headers
     assert_response :ok
@@ -80,10 +78,8 @@ class ProxySyncControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "warn mode carries the flag that keeps the proxy from enforcing" do
-    SystemSetting.current.update!(
-      egress_allowlist_mode: "warn",
-      egress_allowlist_base_rules: [ { "host" => "api.anthropic.com" } ]
-    )
+    SystemSetting.current.update!(sandbox_egress_base_rules: [ { "host" => "api.anthropic.com" } ])
+    principals(:acme_channel).update!(sandbox_egress_mode: "warn")
 
     post api_v1_proxy_sync_url, params: {}.to_json, headers: auth_headers
     assert_response :ok

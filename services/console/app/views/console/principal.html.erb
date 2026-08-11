@@ -61,6 +61,21 @@
                        ], @principal.sandbox_repo_cache),
                        class: "mt-2 w-full rounded border border-ink-500 bg-ink-900 px-3 py-2 text-sm text-zinc-100" %>
       </label>
+      <label class="block">
+        <span>
+          <span class="block text-sm font-medium text-zinc-100">Egress</span>
+          <span class="block text-xs text-zinc-500">
+            Which destinations this principal's sandbox may reach. Enforce needs a non-empty base list.
+          </span>
+        </span>
+        <%= select_tag :sandbox_egress_mode,
+                       options_for_select([
+                         [ "Off", "off" ],
+                         [ "Warn", "warn" ],
+                         [ "Enforce", "enforce" ]
+                       ], @principal.sandbox_egress_mode),
+                       class: "mt-2 w-full rounded border border-ink-500 bg-ink-900 px-3 py-2 text-sm text-zinc-100" %>
+      </label>
       <label class="flex items-start gap-3">
         <%= hidden_field_tag :sandbox_observability_enabled, "0" %>
         <%= check_box_tag :sandbox_observability_enabled,

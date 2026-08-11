@@ -361,7 +361,7 @@ class PrincipalSyncConfigSnapshot < ApplicationRecord
     return config unless rules
 
     config["rules"] = rules
-    config["allowlist_warn"] = true if SystemSetting.current.egress_allowlist_warn?
+    config["allowlist_warn"] = true if principal.sandbox_egress_warn?
     config
   end
   private_class_method :with_egress_rules_for
@@ -373,7 +373,9 @@ class PrincipalSyncConfigSnapshot < ApplicationRecord
   #
   #   base      -- the hosts that carry no credential and so appear in no rule:
   #     the model provider, package registries, the git host. Derivation is
-  #     blind to them, and a sandbox that cannot reach them cannot run.
+  #     blind to them, and a sandbox that cannot reach them cannot run. Org-wide
+  #     rather than per-principal: it is the floor every sandbox needs to boot,
+  #     not a policy a channel should be able to differ on.
   #   derived   -- every host a granted credential is already scoped to. This is
   #     what makes the allowlist self-maintaining: grant a tool its secret and
   #     its host is allowed, with no second list to forget to update.
@@ -392,9 +394,11 @@ class PrincipalSyncConfigSnapshot < ApplicationRecord
   # egress boundary and 403s a host that is still perfectly well authorized. The
   # grant is the authorization. Delivery is a separate concern, and a failure in
   # it should cost the request its credential, never its destination.
+  # The mode is the principal's own, so a support channel can enforce while an
+  # engineering DM does not -- the same shape as repo cache, observability, and
+  # API server.
   def self.egress_rules_for(principal, generated: generated_proxy_secrets_for(principal))
-    setting = SystemSetting.current
-    return nil unless setting.egress_allowlist_on?
+    return nil unless principal.sandbox_egress_on?
 
     granted = principal.granted_static_secrets.to_a +
       principal.granted_gcp_auth_secrets.to_a +
@@ -406,9 +410,29 @@ class PrincipalSyncConfigSnapshot < ApplicationRecord
     derived = granted.flat_map { |credential| credential.rules.map(&:to_proxy_rule) }
     minted = generated.flat_map { |secret| Array(secret["rules"]) }
 
-    (setting.egress_allowlist_base_rules + derived + minted).uniq
+    (SystemSetting.current.sandbox_egress_base_rules + derived + minted + control_plane_rules_for(principal)).uniq
   end
   private_class_method :egress_rules_for
+
+  # The sandbox's own control plane, allowed on the capability rather than on
+  # the credential.
+  #
+  # `minted` covers this only when a JWT actually exists, and
+  # ApiServer::Jwt.encode_for_principal returns nil for any principal holding no
+  # Slack channel permissions -- most DMs, every workflow principal. Those
+  # sandboxes still reach api-rs (that is what sandbox_api_server_enabled means,
+  # and since #1002 the traffic rides the proxy), so deriving the host from the
+  # credential would 403 the control plane for exactly the principals that never
+  # get one. The allowlist would take the bot DOWN rather than bound it.
+  #
+  # Destination and credential are separate questions. The capability answers
+  # this one.
+  def self.control_plane_rules_for(principal)
+    return [] unless principal.sandbox_api_server_enabled?
+
+    api_server_hosts_for.map { |host| { "host" => host } }
+  end
+  private_class_method :control_plane_rules_for
 
   def self.proxy_transforms_for(served)
     transforms = served[:gcp_auth].map(&:to_proxy_transform)

@@ -39,6 +39,21 @@
         <span class="form-hint">Initial repo-cache access for new principals.</span>
       </label>
 
+      <label class="block">
+        <span class="form-label">Egress</span>
+        <%= form.select :default_sandbox_egress_mode,
+                        options_for_select([
+                          [ "Off", "off" ],
+                          [ "Warn", "warn" ],
+                          [ "Enforce", "enforce" ]
+                        ], @system_setting.default_sandbox_egress_mode),
+                        {},
+                        class: "form-input" %>
+        <span class="form-hint">
+          Initial egress enforcement for new principals. Needs a non-empty base list.
+        </span>
+      </label>
+
       <label class="flex items-start gap-3 rounded border border-ink-700 bg-ink-850/60 p-4">
         <%= form.check_box :default_sandbox_observability_enabled, class: checkbox_class %>
         <span>
